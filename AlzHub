@@ -154,6 +154,19 @@ local function toggle(list, name, callback)
 		t.BackgroundColor3 = on and TXT or PANEL
 		if callback then callback(on) end
 	end)
+	-- atur keadaan awal dan teks kecil
+	return function(active, sub)
+		if active then
+			on = true
+			knob.Position = UDim2.fromOffset(19, 3)
+			knob.BackgroundColor3 = BG
+			t.BackgroundColor3 = TXT
+		end
+		if sub then
+			r.Size = UDim2.new(1,0,0,40)
+			label(r, sub, UDim2.new(1,-52,0,12), UDim2.new(0,8,1,-13), {TextColor3 = SUB, TextSize = 10})
+		end
+	end
 end
 
 local function slider(list, name, min, max, default, callback)
@@ -194,6 +207,35 @@ local function info(list, text)
 	local r = row(list, 22)
 	return label(r, text, UDim2.new(1,-16,1,0), UDim2.fromOffset(8,0), {TextColor3 = SUB, TextSize = 11})
 end
+
+-- Keybind PC: klik tombol lalu tekan tombol keyboard (Backspace = None)
+local binds, waiting = {}, nil
+local function keybind(list, name, default, action)
+	local r = row(list, 30)
+	label(r, name, UDim2.new(1,-86,1,0), UDim2.fromOffset(8,0))
+	local bind = {key = default, action = action}
+	bind.button = button(r, default.Name, UDim2.fromOffset(74,22), UDim2.new(1,-82,0,4))
+	stroke(bind.button)
+	bind.button.Activated:Connect(function()
+		if waiting then waiting.button.Text = waiting.key and waiting.key.Name or "None" end
+		waiting = bind
+		bind.button.Text = "..."
+	end)
+	table.insert(binds, bind)
+end
+local keyConn = UIS.InputBegan:Connect(function(i, typing)
+	if typing or i.UserInputType ~= Enum.UserInputType.Keyboard then return end
+	if waiting then
+		waiting.key = i.KeyCode ~= Enum.KeyCode.Backspace and i.KeyCode or nil
+		waiting.button.Text = waiting.key and waiting.key.Name or "None"
+		waiting = nil
+		return
+	end
+	for _, b in ipairs(binds) do
+		if b.key == i.KeyCode then b.action() end
+	end
+end)
+gui.Destroying:Connect(function() keyConn:Disconnect() end)
 
 -- Halaman
 local pages, navButtons = {}, {}
@@ -252,6 +294,48 @@ toggle(s, "Tips Objektif"); toggle(s, "Pengingat Tim")
 s = section(r, "HUD Survivor")
 slider(s, "Ukuran HUD", 50, 150, 100); cycle(s, "Posisi", {"Kiri", "Tengah", "Kanan"})
 
+-- Baris Skill Check hanya tampilan
+s = section(l, "Skill Check")
+for _, n in ipairs({"Skill Check Legit", "Skill Check Instant", "Skill Check Normal",
+	"Auto Skill Check Trap", "Remove Skill Check Traps"}) do toggle(s, n) end
+
+-- Latihan manual: berdiri sendiri, tidak terhubung ke game
+do
+	s = section(r, "Latihan Skill Check")
+	local result = info(s, "Tekan STOP saat garis di area putih")
+	local track = frame(row(s, 24), {Size = UDim2.new(1,-16,0,12), Position = UDim2.fromOffset(8,6), BackgroundColor3 = LINE})
+	local zone = frame(track, {Size = UDim2.fromScale(0.15,1), Position = UDim2.fromScale(0.6,0), BackgroundColor3 = Color3.new(1,1,1)})
+	local needle = frame(track, {Size = UDim2.new(0,3,1,8), Position = UDim2.new(0,0,0,-4),
+		BackgroundColor3 = Color3.fromRGB(255,60,60), ZIndex = 2})
+	local btn = button(row(s, 34), "MULAI", UDim2.new(1,-16,0,26), UDim2.fromOffset(8,2))
+	stroke(btn)
+	local running, pos = false, 0
+	local conn = game:GetService("RunService").RenderStepped:Connect(function(dt)
+		if not running then return end
+		pos = (pos + dt * 0.8) % 1
+		needle.Position = UDim2.new(pos,0,0,-4)
+	end)
+	btn.Destroying:Connect(function() conn:Disconnect() end)
+	local function press()
+		if running then
+			local x, w = zone.Position.X.Scale, zone.Size.X.Scale
+			result.Text = (pos >= x and pos <= x + w) and "Berhasil" or "Meleset"
+			btn.Text = "MULAI"
+		else
+			pos = 0
+			zone.Position = UDim2.fromScale(0.35 + math.random() * 0.45, 0)
+			result.Text = "..."
+			btn.Text = "STOP"
+		end
+		running = not running
+	end
+	btn.Activated:Connect(press)
+	local page = pages["Survivor"]
+	keybind(s, "Keybind Latihan", Enum.KeyCode.G, function()
+		if main.Visible and page.Visible then press() end
+	end)
+end
+
 l, r = columns(addPage("Killer", "✖"))
 s = section(l, "Panduan Killer")
 toggle(s, "Tips Strategi"); toggle(s, "Timer Latihan")
@@ -259,10 +343,50 @@ s = section(r, "HUD Killer")
 slider(s, "Ukuran HUD", 50, 150, 100)
 
 l, r = columns(addPage("ESP", "◉"))
-s = section(l, "ESP")
-info(s, "Halaman kosong (desain saja)")
-s = section(r, "Label")
-cycle(s, "Warna", {"Putih", "Cyan", "Merah"}); slider(s, "Ukuran Teks", 8, 24, 12)
+local function swatch(list, name, color)
+	local row_ = row(list, 30)
+	label(row_, name, UDim2.new(1,-52,1,0), UDim2.fromOffset(8,0))
+	local b = button(row_, "", UDim2.fromOffset(32,18), UDim2.new(1,-40,0.5,-9))
+	stroke(b, TXT)
+	local colors = {color, Color3.fromRGB(0,200,255), Color3.fromRGB(255,120,200), Color3.fromRGB(255,150,0)}
+	local n = 1
+	b.BackgroundColor3 = color
+	b.Activated:Connect(function() n = n % #colors + 1; b.BackgroundColor3 = colors[n] end)
+end
+
+-- Kontrol ESP di bawah hanya tampilan, tidak membaca pemain atau objek
+s = section(l, "ESP Players")
+for _, n in ipairs({"Enable Esp", "Esp Survivor", "Esp Killer", "Esp Bot / NPC", "Mode Outline",
+	"Show Hook Count", "Esp Name", "Esp Distance"}) do toggle(s, n) end
+s = section(l, "ESP Colors")
+for _, c in ipairs({{"Survivor Color", 160,90,255}, {"Killer Color", 255,40,40}, {"SCP Color", 255,255,0},
+	{"Generator Color", 255,255,255}, {"Pallet Color", 0,180,60}, {"Window Color", 255,255,255},
+	{"Hook Color", 0,180,60}}) do swatch(s, c[1], Color3.fromRGB(c[2], c[3], c[4])) end
+
+s = section(r, "ESP Maps")
+for _, n in ipairs({"Generator", "Gen Numbers & Progress", "Pallet", "Window / Vault", "Hook",
+	"Exit Gate", "Esp Trap", "Esp Gift"}) do
+	toggle(s, n)(n == "Gen Numbers & Progress")
+end
+s = section(r, "Overlay")
+local stat = label(gui, "", UDim2.fromOffset(160,20), UDim2.new(0.5,-80,0,4),
+	{TextXAlignment = Enum.TextXAlignment.Center, TextStrokeTransparency = 0.4, Visible = false})
+local frames, last = 0, os.clock()
+local fpsConn = game:GetService("RunService").RenderStepped:Connect(function()
+	frames += 1
+	local dt = os.clock() - last
+	if dt >= 1 then
+		stat.Text = string.format("FPS %d | Ping %d ms", frames / dt, player:GetNetworkPing() * 2000)
+		frames, last = 0, os.clock()
+	end
+end)
+stat.Destroying:Connect(function() fpsConn:Disconnect() end)
+toggle(s, "FPS + Ping", function(on) stat.Visible = on end)
+for _, n in ipairs({"Lobby Info", "Stun Indicator", "Show Killer Perks", "Killer Tracker UI",
+	"Veil Line", "Spectator"}) do
+	local sub = (n == "Lobby Info" and "Next Killer, Next Map") or (n == "Veil Line" and "For Survivor") or nil
+	toggle(s, n)(n == "Lobby Info" or n == "Stun Indicator", sub)
+end
 
 l, r = columns(addPage("Match Info", "▤"))
 s = section(l, "Pertandingan")
@@ -274,7 +398,7 @@ l, r = columns(addPage("Config", "⚙"))
 s = section(l, "Interface")
 slider(s, "Transparansi", 0, 60, 0, function(v) main.BackgroundTransparency = v / 100 end)
 s = section(r, "Keybind")
-info(s, "RightShift : buka / tutup")
+keybind(s, "Buka / Tutup", Enum.KeyCode.RightShift, function() main.Visible = not main.Visible end)
 
 -- Tombol logo melayang: buka / tutup, bisa digeser
 local float = new("TextButton", {Text = "", Size = UDim2.fromOffset(46,46), Position = UDim2.new(0,16,0.45,0),
@@ -310,10 +434,7 @@ for _, b in ipairs({yes, no}) do b.ZIndex = 22; stroke(b) end
 closeBtn.Activated:Connect(function() overlay.Visible = true end)
 no.Activated:Connect(function() overlay.Visible = false end)
 
-local keyConn = UIS.InputBegan:Connect(function(i, typing)
-	if not typing and i.KeyCode == Enum.KeyCode.RightShift then toggleMain() end
-end)
-yes.Activated:Connect(function() keyConn:Disconnect(); gui:Destroy() end)
+yes.Activated:Connect(function() gui:Destroy() end)
 
 show("Info")
 
