@@ -1,0 +1,907 @@
+local Players = game:GetService("Players")
+local UIS = game:GetService("UserInputService")
+local Stats = game:GetService("Stats")
+local RunService = game:GetService("RunService")
+local player = Players.LocalPlayer
+
+if _G.AlzHubUnload then pcall(_G.AlzHubUnload) end
+
+local LOGO_ID = "rbxthumb://type=Asset&id=91854897550847&w=420&h=420"
+
+local BG, PANEL = Color3.fromRGB(8,8,9), Color3.fromRGB(14,14,16)
+local LINE, TXT = Color3.fromRGB(70,70,75), Color3.fromRGB(240,240,240)
+local SUB = Color3.fromRGB(140,140,148)
+local WHITE = Color3.fromRGB(225,225,225)
+local ON_COLOR, OFF_COLOR = Color3.fromRGB(150,150,156), Color3.fromRGB(22,22,24)
+
+local function new(class, props, parent)
+	local o = Instance.new(class)
+	for k, v in pairs(props or {}) do o[k] = v end
+	o.Parent = parent
+	return o
+end
+local function corner(o, r) new("UICorner", {CornerRadius = UDim.new(0, r or 6)}, o) end
+local function stroke(o, c, th)
+	new("UIStroke", {Color = c or LINE, Thickness = th or 1, ApplyStrokeMode = Enum.ApplyStrokeMode.Border}, o)
+end
+local function frame(parent, props)
+	local f = new("Frame", {BackgroundColor3 = PANEL, BorderSizePixel = 0}, parent)
+	for k, v in pairs(props) do f[k] = v end
+	return f
+end
+local function label(parent, text, size, pos, props)
+	local l = new("TextLabel", {BackgroundTransparency = 1, Text = text, Size = size, Position = pos,
+		TextColor3 = TXT, Font = Enum.Font.GothamBold, TextSize = 12, TextXAlignment = Enum.TextXAlignment.Left}, parent)
+	for k, v in pairs(props or {}) do l[k] = v end
+	return l
+end
+local function button(parent, text, size, pos)
+	local b = new("TextButton", {Text = text, Size = size, Position = pos, BackgroundColor3 = PANEL,
+		TextColor3 = TXT, Font = Enum.Font.GothamBold, TextSize = 12, AutoButtonColor = true, BorderSizePixel = 0}, parent)
+	corner(b)
+	return b
+end
+local function isPress(i)
+	return i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch
+end
+
+-- Geser: mendukung mouse dan sentuh
+local locked = false
+local function drag(handle, onStart, onMove)
+	handle.Active = true
+	handle.InputBegan:Connect(function(input)
+		if not isPress(input) then return end
+		local origin, state = input.Position, onStart()
+		local move, finish
+		move = UIS.InputChanged:Connect(function(i)
+			if i == input or (input.UserInputType == Enum.UserInputType.MouseButton1
+				and i.UserInputType == Enum.UserInputType.MouseMovement) then
+				onMove(i.Position - origin, state, i.Position)
+			end
+		end)
+		finish = UIS.InputEnded:Connect(function(i)
+			if i == input or i.UserInputType == Enum.UserInputType.MouseButton1 then
+				move:Disconnect()
+				finish:Disconnect()
+			end
+		end)
+	end)
+end
+
+local function makeLogo(parent, size, pos)
+	if LOGO_ID ~= "" then
+		return new("ImageLabel", {Image = LOGO_ID, Size = size, Position = pos, BackgroundTransparency = 1}, parent)
+	end
+	local f = frame(parent, {Size = size, Position = pos, BackgroundColor3 = Color3.new(0,0,0)})
+	corner(f, 8); stroke(f, TXT)
+	label(f, "♛\nAZ", UDim2.fromScale(1,1), UDim2.new(), {TextScaled = true,
+		Font = Enum.Font.PermanentMarker, TextXAlignment = Enum.TextXAlignment.Center})
+	return f
+end
+
+------------------------------------------------------------------
+-- ESP: state, role, entri per pemain
+------------------------------------------------------------------
+local ESP = {
+	Enabled = false, Survivor = true, Killer = true, Outline = true,
+	Name = false, Distance = false, Health = false, FillTransparency = 0.8, Interval = 0.25,
+	Colors = {Survivor = Color3.fromRGB(160,90,255), Killer = Color3.fromRGB(255,40,40)},
+}
+-- Diisi dari UI (tab ESP > Role Source). "Off" = belum diset, tidak ada yang digambar.
+local Role = {Mode = "Off", Attr = "", Survivor = "", Killer = ""}
+
+-- ESP objek peta. Keyword = potongan nama Model/Part di Workspace; KOSONG sampai kamu isi
+-- (nama objek Violence District belum saya ketahui, cari lewat "Cari Objek").
+local MapCats = {
+	{Key = "Generator", Label = "Generator",     Color = Color3.fromRGB(255,255,255)},
+	{Key = "Pallet",    Label = "Pallet",        Color = Color3.fromRGB(0,180,60)},
+	{Key = "Window",    Label = "Window / Vault", Color = Color3.fromRGB(255,255,255)},
+	{Key = "Hook",      Label = "Hook",          Color = Color3.fromRGB(0,180,60)},
+	{Key = "Gate",      Label = "Exit Gate",     Color = Color3.fromRGB(255,255,255)},
+	{Key = "Trap",      Label = "Esp Trap",      Color = Color3.fromRGB(255,255,255)},
+	{Key = "Gift",      Label = "Esp Gift",      Color = Color3.fromRGB(255,255,255)},
+}
+local CatByKey = {}
+for _, c in ipairs(MapCats) do
+	c.Enabled, c.Keyword, c.kw, c.Found = false, "", "", {}
+	CatByKey[c.Key] = c
+end
+local mapDirty = false
+
+local espFolder = Instance.new("Folder")
+espFolder.Name = "AlzESP"
+do
+	local ok = pcall(function()
+		espFolder.Parent = (gethui and gethui()) or game:GetService("CoreGui")
+	end)
+	if not ok or not espFolder.Parent then
+		espFolder.Parent = player:WaitForChild("PlayerGui")
+	end
+end
+
+local function clearCat(cat)
+	for inst, box in pairs(cat.Found) do box:Destroy(); cat.Found[inst] = nil end
+end
+local function clearMap()
+	for _, cat in ipairs(MapCats) do clearCat(cat) end
+end
+local function pruneMap()
+	for _, cat in ipairs(MapCats) do
+		for inst, box in pairs(cat.Found) do
+			if not cat.Enabled or not inst.Parent then box:Destroy(); cat.Found[inst] = nil end
+		end
+	end
+end
+local function scanMap()
+	local active = {}
+	for _, cat in ipairs(MapCats) do
+		if cat.Enabled and cat.kw ~= "" then table.insert(active, cat) end
+	end
+	if #active == 0 then return end
+	local n = 0
+	for _, inst in ipairs(workspace:GetDescendants()) do
+		n += 1
+		if n % 2500 == 0 then task.wait() end
+		local par = inst.Parent
+		if par and (inst:IsA("Model") or (inst:IsA("BasePart") and not par:IsA("Model"))) then
+			local nm = inst.Name:lower()
+			for _, cat in ipairs(active) do
+				if cat.Enabled and not cat.Found[inst] and nm:find(cat.kw, 1, true)
+					and not (par:IsA("Model") and par.Name:lower():find(cat.kw, 1, true))
+					and not Players:GetPlayerFromCharacter(inst) then
+					cat.Found[inst] = new("SelectionBox", {Adornee = inst, Color3 = cat.Color, LineThickness = 0.05,
+						SurfaceColor3 = cat.Color, SurfaceTransparency = 1}, espFolder)
+				end
+			end
+		end
+	end
+end
+
+-- Cari nama Model/Part di Workspace (untuk menemukan nama objek peta)
+local function searchObjects(q)
+	q = q:lower()
+	if q == "" then return "Isi kata kunci dulu, mis. potongan nama objek." end
+	local names, n = {}, 0
+	for _, inst in ipairs(workspace:GetDescendants()) do
+		n += 1
+		if n % 2500 == 0 then task.wait() end
+		if (inst:IsA("Model") or inst:IsA("BasePart")) and inst.Name:lower():find(q, 1, true) then
+			local e = names[inst.Name]
+			if not e then
+				e = {count = 0, class = inst.ClassName, example = inst:GetFullName()}
+				names[inst.Name] = e
+			end
+			e.count += 1
+		end
+	end
+	local list = {}
+	for name, e in pairs(names) do table.insert(list, {name = name, e = e}) end
+	table.sort(list, function(a, b) return a.e.count > b.e.count end)
+	local out = {}
+	for i = 1, math.min(#list, 25) do
+		local it = list[i]
+		table.insert(out, string.format("%s [%s] x%d  %s", it.name, it.e.class, it.e.count, it.e.example))
+	end
+	if #out == 0 then return "Tidak ada Model/Part dengan nama itu di Workspace." end
+	return table.concat(out, "\n")
+end
+
+local statusLabel -- diisi saat UI dibuat
+
+local function parseValue(s)
+	if s == nil or s == "" then return nil end
+	local l = s:lower()
+	if l == "true" then return true elseif l == "false" then return false end
+	return tonumber(s) or s
+end
+
+-- Mengembalikan "Survivor", "Killer", atau nil
+local function resolveRole(p)
+	if Role.Mode == "Team" then
+		local t = p.Team
+		if not t then return nil end
+		if Role.Killer ~= "" and t.Name == Role.Killer then return "Killer" end
+		if Role.Survivor ~= "" and t.Name == Role.Survivor then return "Survivor" end
+	elseif Role.Mode == "Attribute" then
+		if Role.Attr == "" then return nil end
+		local v = p:GetAttribute(Role.Attr)
+		if v == nil and p.Character then v = p.Character:GetAttribute(Role.Attr) end
+		if v == nil then return nil end
+		local k, s = parseValue(Role.Killer), parseValue(Role.Survivor)
+		if k ~= nil and v == k then return "Killer" end
+		if s ~= nil and v == s then return "Survivor" end
+	elseif Role.Mode == "Parent" then
+		local c = p.Character
+		local par = c and c.Parent
+		if not par then return nil end
+		if Role.Killer ~= "" and par.Name == Role.Killer then return "Killer" end
+		if Role.Survivor ~= "" and par.Name == Role.Survivor then return "Survivor" end
+	end
+	return nil
+end
+
+local entries = {} -- [Player] = {char, h = Highlight, bb = BillboardGui, text = TextLabel}
+
+local function destroyEntry(p)
+	local e = entries[p]
+	if not e then return end
+	if e.h then e.h:Destroy() end
+	if e.bb then e.bb:Destroy() end
+	entries[p] = nil
+end
+local function clearAll()
+	for p in pairs(entries) do destroyEntry(p) end
+end
+
+local function localRoot()
+	local c = player.Character
+	return c and c:FindFirstChild("HumanoidRootPart")
+end
+
+local function applyEntry(p, role)
+	local char = p.Character
+	if not char or not char.Parent or not ESP[role] then destroyEntry(p) return end
+	local e = entries[p]
+	if e and e.char ~= char then destroyEntry(p); e = nil end
+	if not e then e = {char = char}; entries[p] = e end
+	local color = ESP.Colors[role]
+
+	if ESP.Outline then
+		if not e.h or not e.h.Parent then
+			e.h = Instance.new("Highlight")
+			e.h.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+			e.h.Adornee = char
+			e.h.Parent = espFolder
+		end
+		e.h.FillColor = color
+		e.h.OutlineColor = color
+		e.h.FillTransparency = ESP.FillTransparency
+		e.h.OutlineTransparency = 0
+	elseif e.h then
+		e.h:Destroy(); e.h = nil
+	end
+
+	local anchor = char:FindFirstChild("Head") or char:FindFirstChild("HumanoidRootPart")
+	if (ESP.Name or ESP.Distance or ESP.Health) and anchor then
+		if not e.bb or not e.bb.Parent then
+			e.bb = new("BillboardGui", {AlwaysOnTop = true, Size = UDim2.fromOffset(180, 32),
+				StudsOffset = Vector3.new(0, 2.6, 0), LightInfluence = 0}, espFolder)
+			e.text = new("TextLabel", {BackgroundTransparency = 1, Size = UDim2.fromScale(1,1),
+				Font = Enum.Font.GothamBold, TextSize = 12, TextStrokeTransparency = 0.3, TextWrapped = true}, e.bb)
+		end
+		e.bb.Adornee = anchor
+		e.text.TextColor3 = color
+		local parts = {}
+		if ESP.Name then table.insert(parts, p.DisplayName) end
+		if ESP.Distance then
+			local a, b = localRoot(), char:FindFirstChild("HumanoidRootPart")
+			if a and b then table.insert(parts, math.floor((a.Position - b.Position).Magnitude) .. " studs") end
+		end
+		if ESP.Health then
+			local hum = char:FindFirstChildOfClass("Humanoid")
+			if hum then table.insert(parts, math.floor(hum.Health) .. "/" .. math.floor(hum.MaxHealth) .. " HP") end
+		end
+		e.text.Text = table.concat(parts, "  ")
+	elseif e.bb then
+		e.bb:Destroy(); e.bb = nil; e.text = nil
+	end
+end
+
+local function refresh()
+	for _, cat in ipairs(MapCats) do
+		for _, box in pairs(cat.Found) do box.Color3 = cat.Color; box.SurfaceColor3 = cat.Color end
+	end
+	local s, k = 0, 0
+	if Role.Mode ~= "Off" then
+		for _, p in ipairs(Players:GetPlayers()) do
+			local role = resolveRole(p)
+			if role == "Survivor" then s += 1 elseif role == "Killer" then k += 1 end
+			if ESP.Enabled and role and p ~= player then applyEntry(p, role) else destroyEntry(p) end
+		end
+	else
+		clearAll()
+	end
+	if statusLabel then
+		statusLabel.Text = Role.Mode == "Off" and "Role belum diset. Tekan DUMP PEMAIN."
+			or string.format("Terdeteksi: %d survivor, %d killer", s, k)
+	end
+end
+
+-- Dump penanda role: tampilkan apa yang BEDA antar pemain (kandidat penanda role)
+local function buildDump()
+	local plist = Players:GetPlayers()
+	local maps, keys = {}, {}
+	for _, p in ipairs(plist) do
+		local m = {Team = p.Team and p.Team.Name or "nil"}
+		for k, v in pairs(p:GetAttributes()) do m["P." .. k] = tostring(v) end
+		local c = p.Character
+		if c then
+			m.CharParent = c.Parent and c.Parent:GetFullName() or "nil"
+			for k, v in pairs(c:GetAttributes()) do m["C." .. k] = tostring(v) end
+		else
+			m.CharParent = "(tanpa karakter)"
+		end
+		maps[p] = m
+		for k in pairs(m) do keys[k] = true end
+	end
+	local sorted = {}
+	for k in pairs(keys) do table.insert(sorted, k) end
+	table.sort(sorted)
+	local out = {"Pemain: " .. #plist, "== BEDA antar pemain (kandidat penanda role) =="}
+	local same = {}
+	for _, k in ipairs(sorted) do
+		local seen, differs, vals = nil, false, {}
+		for _, p in ipairs(plist) do
+			local v = maps[p][k] or "-"
+			if seen == nil then seen = v elseif v ~= seen then differs = true end
+			table.insert(vals, p.Name .. "=" .. v)
+		end
+		if differs then
+			table.insert(out, k .. ": " .. table.concat(vals, ", "))
+		else
+			table.insert(same, k)
+		end
+	end
+	table.insert(out, "== SAMA untuk semua ==")
+	table.insert(out, #same > 0 and table.concat(same, ", ") or "-")
+	local teams = {}
+	for _, t in ipairs(game:GetService("Teams"):GetChildren()) do table.insert(teams, t.Name) end
+	table.insert(out, "Teams: " .. (#teams > 0 and table.concat(teams, ", ") or "(tidak ada)"))
+	local ws, rs = game:GetService("Workspace"), game:GetService("ReplicatedStorage")
+	local function attrs(inst)
+		local t = {}
+		for k, v in pairs(inst:GetAttributes()) do table.insert(t, k .. "=" .. tostring(v)) end
+		table.sort(t)
+		return #t > 0 and table.concat(t, ", ") or "-"
+	end
+	table.insert(out, "Workspace attr: " .. attrs(ws))
+	table.insert(out, "ReplicatedStorage attr: " .. attrs(rs))
+	local vals = {}
+	for _, d in ipairs(rs:GetDescendants()) do
+		if d:IsA("ValueBase") then
+			local ln = d.Name:lower()
+			if ln:find("killer", 1, true) or ln:find("role", 1, true) then
+				table.insert(vals, d:GetFullName() .. "=" .. tostring(d.Value))
+			end
+			if #vals >= 15 then break end
+		end
+	end
+	table.insert(out, "Value killer/role di ReplicatedStorage: " .. (#vals > 0 and table.concat(vals, " | ") or "-"))
+	return table.concat(out, "\n")
+end
+
+------------------------------------------------------------------
+-- UI
+------------------------------------------------------------------
+local gui = new("ScreenGui", {Name = "AlzHub", ResetOnSpawn = false, ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+	DisplayOrder = 10}, player:WaitForChild("PlayerGui"))
+
+local W, H = 560, 340
+local main = frame(gui, {Size = UDim2.fromOffset(W, H), AnchorPoint = Vector2.new(0.5, 0.5),
+	Position = UDim2.fromScale(0.5, 0.5), BackgroundColor3 = BG})
+corner(main, 14); stroke(main, WHITE, 2)
+local scale = new("UIScale", {}, main)
+local view = workspace.CurrentCamera.ViewportSize
+scale.Scale = math.clamp(math.min(view.X / (W + 40), view.Y / (H + 40)), 0.5, 1.2)
+
+-- Sidebar
+local side = frame(main, {Size = UDim2.new(0,135,1,0), BackgroundTransparency = 1})
+frame(main, {Size = UDim2.new(0,1,1,0), Position = UDim2.fromOffset(135,0), BackgroundColor3 = WHITE})
+makeLogo(side, UDim2.fromOffset(24,24), UDim2.fromOffset(8,8))
+label(side, "AlzHub", UDim2.fromOffset(90,24), UDim2.fromOffset(38,8), {TextSize = 14})
+local search = new("TextBox", {Size = UDim2.new(1,-14,0,28), Position = UDim2.fromOffset(7,40), Text = "",
+	PlaceholderText = "Search", BackgroundColor3 = BG, TextColor3 = TXT, PlaceholderColor3 = SUB,
+	Font = Enum.Font.Gotham, TextSize = 12, ClearTextOnFocus = false}, side)
+corner(search); stroke(search, WHITE, 1.5)
+local nav = frame(side, {Size = UDim2.new(1,-14,1,-126), Position = UDim2.fromOffset(7,78), BackgroundTransparency = 1})
+new("UIListLayout", {Padding = UDim.new(0,2)}, nav)
+frame(side, {Size = UDim2.new(1,-14,0,1), Position = UDim2.new(0,7,1,-46), BackgroundColor3 = WHITE})
+local avatar = new("ImageLabel", {Size = UDim2.fromOffset(30,30), Position = UDim2.new(0,8,1,-38),
+	BackgroundColor3 = PANEL, Image = "rbxthumb://type=AvatarHeadShot&id=" .. player.UserId .. "&w=150&h=150"}, side)
+corner(avatar, 8)
+label(side, player.DisplayName, UDim2.fromOffset(70,15), UDim2.new(0,44,1,-38), {TextSize = 11, TextTruncate = Enum.TextTruncate.AtEnd})
+label(side, "Violence District", UDim2.fromOffset(75,13), UDim2.new(0,44,1,-23), {TextSize = 9, TextColor3 = SUB, Font = Enum.Font.Gotham})
+label(side, "👁", UDim2.fromOffset(16,16), UDim2.new(1,-22,1,-31), {TextSize = 12, TextXAlignment = Enum.TextXAlignment.Center})
+
+-- Header
+local header = frame(main, {Size = UDim2.new(1,-136,0,34), Position = UDim2.fromOffset(136,0), BackgroundTransparency = 1})
+frame(main, {Size = UDim2.new(1,-136,0,1), Position = UDim2.fromOffset(136,34), BackgroundColor3 = WHITE})
+local title = label(header, "Info", UDim2.new(1,-110,1,0), UDim2.fromOffset(12,0), {TextSize = 14})
+local lockBtn = button(header, "🔓", UDim2.fromOffset(26,24), UDim2.new(1,-92,0,5))
+local minBtn = button(header, "—", UDim2.fromOffset(26,24), UDim2.new(1,-62,0,5))
+local closeBtn = button(header, "X", UDim2.fromOffset(26,24), UDim2.new(1,-32,0,5))
+for _, b in ipairs({lockBtn, minBtn, closeBtn}) do b.BackgroundTransparency = 1 end
+
+local body = frame(main, {Size = UDim2.new(1,-148,1,-44), Position = UDim2.fromOffset(142,38), BackgroundTransparency = 1})
+
+-- Komponen
+local function scroller(page, x)
+	local s = new("ScrollingFrame", {Size = UDim2.new(0.5,-3,1,0), Position = UDim2.new(x, x > 0 and 3 or 0, 0, 0),
+		BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 2, CanvasSize = UDim2.new(),
+		AutomaticCanvasSize = Enum.AutomaticSize.Y, ScrollingDirection = Enum.ScrollingDirection.Y}, page)
+	new("UIListLayout", {Padding = UDim.new(0,6), SortOrder = Enum.SortOrder.LayoutOrder}, s)
+	new("UIPadding", {PaddingRight = UDim.new(0,4), PaddingLeft = UDim.new(0,1), PaddingTop = UDim.new(0,1)}, s)
+	return s
+end
+
+local function section(col, name)
+	local box = frame(col, {Size = UDim2.new(1,0,0,0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1})
+	new("UIListLayout", {SortOrder = Enum.SortOrder.LayoutOrder}, box)
+	local head = button(box, "  " .. name .. "  ▾", UDim2.new(1,0,0,30), UDim2.new())
+	head.BackgroundTransparency = 1
+	head.TextXAlignment = Enum.TextXAlignment.Left
+	head.TextSize = 13
+	frame(head, {Size = UDim2.new(1,0,0,1), Position = UDim2.new(0,0,1,-1), BackgroundColor3 = WHITE})
+	local list = frame(box, {Size = UDim2.new(1,0,0,0), AutomaticSize = Enum.AutomaticSize.Y,
+		BackgroundTransparency = 1, LayoutOrder = 1})
+	new("UIListLayout", {SortOrder = Enum.SortOrder.LayoutOrder}, list)
+	head.Activated:Connect(function()
+		list.Visible = not list.Visible
+		head.Text = "  " .. name .. (list.Visible and "  ▾" or "  ▸")
+	end)
+	return list
+end
+
+local function row(list, h)
+	return frame(list, {Size = UDim2.new(1,0,0,h), BackgroundTransparency = 1})
+end
+
+-- callback(on) dipanggil saat diklik; default hanya mengatur tampilan awal (tanpa callback)
+local function toggle(list, name, callback, default, sub)
+	local r = row(list, sub and 44 or 30)
+	label(r, name, UDim2.new(1,-60,0,30), UDim2.fromOffset(8,0))
+	if sub then
+		label(r, sub, UDim2.new(1,-60,0,12), UDim2.fromOffset(8,28), {TextColor3 = SUB, TextSize = 10, Font = Enum.Font.Gotham})
+	end
+	local t = button(r, "", UDim2.fromOffset(34,18), UDim2.new(1,-42,0,6))
+	t.AutoButtonColor = false
+	corner(t, 9); stroke(t, LINE)
+	local knob = frame(t, {Size = UDim2.fromOffset(12,12), Position = UDim2.fromOffset(3,3), BackgroundColor3 = TXT})
+	corner(knob, 6)
+	local on = false
+	local function set(v, silent)
+		on = v
+		knob.Position = UDim2.fromOffset(v and 19 or 3, 3)
+		t.BackgroundColor3 = v and ON_COLOR or OFF_COLOR
+		if callback and not silent then callback(v) end
+	end
+	t.Activated:Connect(function() set(not on) end)
+	set(default or false, true)
+end
+
+local function slider(list, name, min, max, default, callback)
+	local r = row(list, 36)
+	label(r, name, UDim2.new(1,-60,0,18), UDim2.fromOffset(8,0))
+	local val = label(r, tostring(default), UDim2.fromOffset(44,18), UDim2.new(1,-52,0,0),
+		{TextXAlignment = Enum.TextXAlignment.Right})
+	local hit = frame(r, {Size = UDim2.new(1,-16,0,16), Position = UDim2.fromOffset(8,18), BackgroundTransparency = 1})
+	local bar = frame(hit, {Size = UDim2.new(1,0,0,6), Position = UDim2.fromOffset(0,5), BackgroundColor3 = LINE})
+	corner(bar, 3)
+	local fill = frame(bar, {Size = UDim2.fromScale((default - min) / (max - min), 1), BackgroundColor3 = TXT})
+	corner(fill, 3)
+	local function set(x)
+		local a = math.clamp((x - bar.AbsolutePosition.X) / bar.AbsoluteSize.X, 0, 1)
+		local v = math.floor(min + (max - min) * a + 0.5)
+		fill.Size = UDim2.fromScale(a, 1)
+		val.Text = tostring(v)
+		if callback then callback(v) end
+	end
+	drag(hit, function() return nil end, function(_, _, p) set(p.X) end)
+	hit.InputBegan:Connect(function(i) if isPress(i) then set(i.Position.X) end end)
+end
+
+local function cycle(list, name, options, callback)
+	local r = row(list, 30)
+	label(r, name, UDim2.new(0.5,0,1,0), UDim2.fromOffset(8,0))
+	local b = button(r, options[1], UDim2.new(0.5,-12,0,22), UDim2.new(0.5,4,0,4))
+	stroke(b, WHITE)
+	local n = 1
+	b.Activated:Connect(function()
+		n = n % #options + 1
+		b.Text = options[n]
+		if callback then callback(options[n]) end
+	end)
+end
+
+local function info(list, text, h)
+	local r = row(list, h or 22)
+	return label(r, text, UDim2.new(1,-16,1,0), UDim2.fromOffset(8,0),
+		{TextColor3 = SUB, TextSize = 11, TextWrapped = true, Font = Enum.Font.Gotham})
+end
+
+local function textInput(list, name, placeholder, callback)
+	local r = row(list, 30)
+	label(r, name, UDim2.new(0.5,-8,1,0), UDim2.fromOffset(8,0))
+	local box = new("TextBox", {Size = UDim2.new(0.5,-12,0,22), Position = UDim2.new(0.5,4,0,4), Text = "",
+		PlaceholderText = placeholder, BackgroundColor3 = BG, TextColor3 = TXT, PlaceholderColor3 = SUB,
+		Font = Enum.Font.Gotham, TextSize = 11, ClearTextOnFocus = false}, r)
+	corner(box); stroke(box, WHITE)
+	box.FocusLost:Connect(function() callback(box.Text) end)
+	return box
+end
+
+-- Keybind PC: klik tombol lalu tekan tombol keyboard (Backspace = None)
+local binds, waiting = {}, nil
+local function keybind(list, name, default, action)
+	local r = row(list, 30)
+	label(r, name, UDim2.new(1,-86,1,0), UDim2.fromOffset(8,0))
+	local bind = {key = default, action = action}
+	bind.button = button(r, default.Name, UDim2.fromOffset(74,22), UDim2.new(1,-82,0,4))
+	stroke(bind.button, WHITE)
+	bind.button.Activated:Connect(function()
+		if waiting then waiting.button.Text = waiting.key and waiting.key.Name or "None" end
+		waiting = bind
+		bind.button.Text = "..."
+	end)
+	table.insert(binds, bind)
+end
+local keyConn = UIS.InputBegan:Connect(function(i, typing)
+	if typing or i.UserInputType ~= Enum.UserInputType.Keyboard then return end
+	if waiting then
+		waiting.key = i.KeyCode ~= Enum.KeyCode.Backspace and i.KeyCode or nil
+		waiting.button.Text = waiting.key and waiting.key.Name or "None"
+		waiting = nil
+		return
+	end
+	for _, b in ipairs(binds) do
+		if b.key == i.KeyCode then b.action() end
+	end
+end)
+gui.Destroying:Connect(function() keyConn:Disconnect() end)
+
+-- Halaman
+local pages, navButtons = {}, {}
+local function show(name)
+	for n, p in pairs(pages) do
+		p.Visible = n == name
+		navButtons[n].BackgroundTransparency = n == name and 0 or 1
+		navButtons[n].Mark.Visible = n == name
+	end
+	title.Text = name
+end
+local function addPage(name, icon)
+	local p = frame(body, {Size = UDim2.fromScale(1,1), BackgroundTransparency = 1, Visible = false})
+	local b = button(nav, "     " .. icon .. "  " .. name, UDim2.new(1,0,0,24), UDim2.new())
+	b.TextXAlignment = Enum.TextXAlignment.Left
+	b.BackgroundColor3 = Color3.fromRGB(35,35,38)
+	local mark = frame(b, {Name = "Mark", Size = UDim2.new(0,3,0,14), Position = UDim2.new(0,4,0.5,-7), BackgroundColor3 = TXT})
+	corner(mark, 2)
+	b.Activated:Connect(function() show(name) end)
+	pages[name], navButtons[name] = p, b
+	return p
+end
+local function columns(page) return scroller(page, 0), scroller(page, 0.5) end
+
+search:GetPropertyChangedSignal("Text"):Connect(function()
+	local q = search.Text:lower()
+	for n, b in pairs(navButtons) do b.Visible = n:lower():find(q, 1, true) ~= nil end
+end)
+nav:FindFirstChildOfClass("UIListLayout").SortOrder = Enum.SortOrder.LayoutOrder
+
+-- Info
+local infoPage = addPage("Info", "ⓘ")
+local community = frame(infoPage, {Size = UDim2.fromScale(1,1), BackgroundTransparency = 1})
+corner(community); stroke(community)
+label(community, "Community", UDim2.new(1,-16,0,28), UDim2.fromOffset(10,0), {TextSize = 14})
+local banner = frame(community, {Size = UDim2.new(1,-12,1,-128), Position = UDim2.fromOffset(6,30), BackgroundColor3 = Color3.new(0,0,0)})
+label(banner, "♛\nALZ HUB", UDim2.new(1,-20,1,-16), UDim2.fromOffset(10,8), {TextScaled = true, Rotation = -4,
+	Font = Enum.Font.PermanentMarker, TextXAlignment = Enum.TextXAlignment.Center})
+label(community, "ALZ HUB\nVERSION : 1.1.0\nSTATUS : ESP SURVIVOR/KILLER\n(role diisi manual)", UDim2.new(0.5,-10,0,80), UDim2.new(0,10,1,-90))
+local note = label(community, "", UDim2.new(0.5,-10,0,18), UDim2.new(0.5,0,1,-22), {TextSize = 10, TextColor3 = SUB})
+for i, t in ipairs({"DISCORD ALZ HUB", "CHANNEL ALZ HUB"}) do
+	local b = button(community, t, UDim2.new(0.5,-10,0,30), UDim2.new(0.5,0,1,-92 + (i - 1) * 34))
+	stroke(b, WHITE)
+	b.Activated:Connect(function() note.Text = "Link belum diisi" end)
+end
+
+-- Exclusive (hanya tampilan)
+local l, r = columns(addPage("Exclusive", "⌂"))
+local s = section(l, "Crosshair")
+cycle(s, "Style", {"Dot", "Plus", "Circle"})
+slider(s, "Size", 1, 30, 8); slider(s, "Thickness", 1, 10, 2)
+slider(s, "Position X", -100, 100, 0); slider(s, "Position Y", -100, 100, 0)
+s = section(r, "Tampilan")
+toggle(s, "Mode Ringkas"); toggle(s, "Animasi Menu"); slider(s, "Cooldown (detik)", 0, 60, 10)
+
+-- Survivor (hanya tampilan, tidak terhubung ke game)
+l, r = columns(addPage("Survivor", "♙"))
+s = section(l, "Panduan Survivor")
+toggle(s, "Tips Objektif"); toggle(s, "Pengingat Tim")
+s = section(r, "HUD Survivor")
+slider(s, "Ukuran HUD", 50, 150, 100); cycle(s, "Posisi", {"Kiri", "Tengah", "Kanan"})
+
+s = section(l, "Skill Check")
+for _, n in ipairs({"Skill Check Legit", "Skill Check Instant", "Skill Check Normal",
+	"Auto Skill Check Trap", "Remove Skill Check Traps"}) do toggle(s, n) end
+
+-- Latihan manual: berdiri sendiri, tidak terhubung ke game
+do
+	s = section(r, "Latihan Skill Check")
+	local result = info(s, "Tekan STOP saat garis di area putih")
+	local track = frame(row(s, 24), {Size = UDim2.new(1,-16,0,12), Position = UDim2.fromOffset(8,6), BackgroundColor3 = LINE})
+	local zone = frame(track, {Size = UDim2.fromScale(0.15,1), Position = UDim2.fromScale(0.6,0), BackgroundColor3 = Color3.new(1,1,1)})
+	local needle = frame(track, {Size = UDim2.new(0,3,1,8), Position = UDim2.new(0,0,0,-4),
+		BackgroundColor3 = Color3.fromRGB(255,60,60), ZIndex = 2})
+	local btn = button(row(s, 34), "MULAI", UDim2.new(1,-16,0,26), UDim2.fromOffset(8,2))
+	stroke(btn, WHITE)
+	local running, pos = false, 0
+	local conn = RunService.RenderStepped:Connect(function(dt)
+		if not running then return end
+		pos = (pos + dt * 0.8) % 1
+		needle.Position = UDim2.new(pos,0,0,-4)
+	end)
+	btn.Destroying:Connect(function() conn:Disconnect() end)
+	local function press()
+		if running then
+			local x, w = zone.Position.X.Scale, zone.Size.X.Scale
+			result.Text = (pos >= x and pos <= x + w) and "Berhasil" or "Meleset"
+			btn.Text = "MULAI"
+		else
+			pos = 0
+			zone.Position = UDim2.fromScale(0.35 + math.random() * 0.45, 0)
+			result.Text = "..."
+			btn.Text = "STOP"
+		end
+		running = not running
+	end
+	btn.Activated:Connect(press)
+	local page = pages["Survivor"]
+	keybind(s, "Keybind Latihan", Enum.KeyCode.G, function()
+		if main.Visible and page.Visible then press() end
+	end)
+end
+
+-- Killer (hanya tampilan)
+l, r = columns(addPage("Killer", "✖"))
+s = section(l, "Panduan Killer")
+toggle(s, "Tips Strategi"); toggle(s, "Timer Latihan")
+s = section(r, "HUD Killer")
+slider(s, "Ukuran HUD", 50, 150, 100)
+
+-- ESP (aktif)
+l, r = columns(addPage("ESP", "◉"))
+do
+	local function swatch(list, name, color, callback)
+		local row_ = row(list, 30)
+		label(row_, name, UDim2.new(1,-52,1,0), UDim2.fromOffset(8,0))
+		local b = button(row_, "", UDim2.fromOffset(32,18), UDim2.new(1,-40,0.5,-9))
+		stroke(b, TXT)
+		local colors = {color, Color3.fromRGB(0,200,255), Color3.fromRGB(255,120,200),
+			Color3.fromRGB(255,150,0), Color3.fromRGB(60,255,130), Color3.fromRGB(255,255,0), Color3.fromRGB(255,255,255)}
+		local n = 1
+		b.BackgroundColor3 = color
+		b.Activated:Connect(function()
+			n = n % #colors + 1
+			b.BackgroundColor3 = colors[n]
+			callback(colors[n])
+		end)
+	end
+	local function unwired(list, name)
+		toggle(list, name, nil, false, "belum terhubung")
+	end
+	local function outputBox(list, text)
+		local sc = new("ScrollingFrame", {Size = UDim2.new(1,-16,0,130), Position = UDim2.fromOffset(8,0),
+			BackgroundColor3 = BG, BorderSizePixel = 0, ScrollBarThickness = 2, CanvasSize = UDim2.new(),
+			AutomaticCanvasSize = Enum.AutomaticSize.Y}, row(list, 134))
+		corner(sc); stroke(sc)
+		return label(sc, text, UDim2.new(1,-8,0,0), UDim2.fromOffset(4,2),
+			{TextWrapped = true, TextYAlignment = Enum.TextYAlignment.Top, TextSize = 10, TextColor3 = SUB,
+			AutomaticSize = Enum.AutomaticSize.Y, Font = Enum.Font.Gotham})
+	end
+
+	-- Kiri: ESP Players
+	s = section(l, "ESP Players")
+	toggle(s, "Enable Esp", function(v) ESP.Enabled = v; if not v then clearAll() end end)
+	toggle(s, "Esp Survivor", function(v) ESP.Survivor = v end, true)
+	toggle(s, "Esp Killer", function(v) ESP.Killer = v end, true)
+	unwired(s, "Esp Bot / NPC")
+	toggle(s, "Mode Outline", function(v) ESP.Outline = v end, true)
+	unwired(s, "Show Hook Count")
+	toggle(s, "Esp Name", function(v) ESP.Name = v end)
+	toggle(s, "Esp Distance", function(v) ESP.Distance = v end)
+	toggle(s, "Esp Health State", function(v) ESP.Health = v end, false, "angka HP dari Humanoid, belum dicek")
+	slider(s, "Fill Transparansi", 0, 100, 80, function(v) ESP.FillTransparency = v / 100 end)
+
+	-- Kiri: Role Source
+	s = section(l, "Role Source")
+	cycle(s, "Mode", {"Off", "Team", "Attribute", "Parent"}, function(v) Role.Mode = v end)
+	info(s, "Team: nama Team. Attribute: nama atribut + nilainya. Parent: nama folder tempat karakter berada.", 48)
+	textInput(s, "Nama Atribut", "mis. Role", function(t) Role.Attr = t end)
+	textInput(s, "Nilai Survivor", "", function(t) Role.Survivor = t end)
+	textInput(s, "Nilai Killer", "", function(t) Role.Killer = t end)
+	statusLabel = info(s, "Role belum diset. Tekan DUMP PEMAIN.", 30)
+	local dumpBtn = button(row(s, 34), "DUMP PEMAIN", UDim2.new(1,-16,0,26), UDim2.fromOffset(8,4))
+	stroke(dumpBtn, WHITE)
+	local dumpText = outputBox(s, "(belum ada dump)")
+	local copyBtn = button(row(s, 34), "SALIN HASIL", UDim2.new(1,-16,0,26), UDim2.fromOffset(8,4))
+	stroke(copyBtn, WHITE)
+	local copyMsg = info(s, "", 22)
+	dumpBtn.Activated:Connect(function()
+		dumpText.Text = buildDump()
+		copyMsg.Text = ""
+	end)
+	copyBtn.Activated:Connect(function()
+		local fn = setclipboard or toclipboard
+		if fn then
+			fn(dumpText.Text)
+			copyMsg.Text = "Dump disalin."
+		else
+			copyMsg.Text = "Executor tidak punya setclipboard."
+		end
+	end)
+
+	-- Kiri: ESP Colors
+	s = section(l, "ESP Colors")
+	swatch(s, "Survivor Color", ESP.Colors.Survivor, function(c) ESP.Colors.Survivor = c end)
+	swatch(s, "Killer Color", ESP.Colors.Killer, function(c) ESP.Colors.Killer = c end)
+	for _, d in ipairs({{"Generator Color", "Generator"}, {"Pallet Color", "Pallet"}, {"Window Color", "Window"},
+		{"Hook Color", "Hook"}, {"Gate Color", "Gate"}, {"Bear Trap Color", "Trap"}, {"Gift Color", "Gift"}}) do
+		local cat = CatByKey[d[2]]
+		swatch(s, d[1], cat.Color, function(c) cat.Color = c end)
+	end
+
+	-- Kiri: Overlay
+	s = section(l, "Overlay")
+	local stat = label(gui, "", UDim2.fromOffset(160,20), UDim2.new(0.5,-80,0,4),
+		{TextXAlignment = Enum.TextXAlignment.Center, TextStrokeTransparency = 0.4, Visible = false})
+	local frames, last = 0, os.clock()
+	local fpsConn = RunService.RenderStepped:Connect(function()
+		frames += 1
+		local dt = os.clock() - last
+		if dt >= 1 then
+			stat.Text = string.format("FPS %d | Ping %d ms", frames / dt, player:GetNetworkPing() * 2000)
+			frames, last = 0, os.clock()
+		end
+	end)
+	stat.Destroying:Connect(function() fpsConn:Disconnect() end)
+	toggle(s, "FPS + Ping", function(on) stat.Visible = on end)
+
+	-- Kanan: ESP Maps
+	s = section(r, "ESP Maps")
+	local function mapToggle(key)
+		local cat = CatByKey[key]
+		toggle(s, cat.Label, function(v)
+			cat.Enabled = v
+			mapDirty = true
+			if not v then pruneMap() end
+		end, false, cat.kw == "" and "isi kata kunci di Map Keywords" or nil)
+	end
+	mapToggle("Generator")
+	unwired(s, "Gen Numbers & Progress")
+	mapToggle("Pallet"); mapToggle("Window"); mapToggle("Hook")
+	mapToggle("Gate"); mapToggle("Trap"); mapToggle("Gift")
+
+	-- Kanan: Map Keywords
+	s = section(r, "Map Keywords")
+	info(s, "Potongan nama Model/Part di Workspace. Kosong = tidak ada yang digambar.", 34)
+	for _, c in ipairs(MapCats) do
+		textInput(s, c.Label, "nama objek", function(t)
+			c.Keyword, c.kw = t, t:lower()
+			clearCat(c)
+			mapDirty = true
+		end)
+	end
+
+	-- Kanan: Cari Objek
+	s = section(r, "Cari Objek")
+	local qBox = textInput(s, "Kata kunci", "mis. gen", function() end)
+	local findBtn = button(row(s, 34), "CARI DI WORKSPACE", UDim2.new(1,-16,0,26), UDim2.fromOffset(8,4))
+	stroke(findBtn, WHITE)
+	local resText = outputBox(s, "(belum ada hasil)")
+	findBtn.Activated:Connect(function()
+		resText.Text = "mencari..."
+		task.spawn(function()
+			local ok, res = pcall(searchObjects, qBox.Text)
+			resText.Text = ok and res or ("error: " .. tostring(res))
+		end)
+	end)
+end
+
+-- Match Info
+l, r = columns(addPage("Match Info", "▤"))
+s = section(l, "Pertandingan")
+local countL, pingL = info(s, ""), info(s, "")
+s = section(r, "Sesi")
+local timeL = info(s, "")
+
+-- Config
+l, r = columns(addPage("Config", "⚙"))
+s = section(l, "Interface")
+slider(s, "Transparansi", 0, 60, 0, function(v) main.BackgroundTransparency = v / 100 end)
+s = section(r, "Keybind")
+keybind(s, "Buka / Tutup", Enum.KeyCode.RightShift, function() main.Visible = not main.Visible end)
+
+-- Gagang ubah ukuran (kanan bawah)
+local grip = button(main, "⤡", UDim2.fromOffset(20,20), UDim2.new(1,-28,1,-28))
+grip.ZIndex = 5
+stroke(grip, WHITE)
+drag(grip, function() return scale.Scale end, function(d, s0)
+	scale.Scale = math.clamp(s0 + d.X / 400, 0.5, 1.5)
+end)
+
+-- Tombol logo melayang: buka / tutup, bisa digeser
+local float = new("TextButton", {Text = "", Size = UDim2.fromOffset(46,46), Position = UDim2.new(0,16,0.45,0),
+	BackgroundTransparency = 1}, gui)
+makeLogo(float, UDim2.fromScale(1,1), UDim2.new()).Active = false
+local function toggleMain() main.Visible = not main.Visible end
+
+local moved = false
+drag(float, function() moved = false; return float.Position end, function(d, p)
+	if d.Magnitude > 6 then moved = true end
+	if moved then float.Position = UDim2.new(p.X.Scale, p.X.Offset + d.X, p.Y.Scale, p.Y.Offset + d.Y) end
+end)
+float.Activated:Connect(function() if not moved then toggleMain() end end)
+
+drag(header, function() return main.Position end, function(d, p)
+	if locked then return end
+	main.Position = UDim2.new(p.X.Scale, p.X.Offset + d.X, p.Y.Scale, p.Y.Offset + d.Y)
+end)
+
+lockBtn.Activated:Connect(function() locked = not locked; lockBtn.Text = locked and "🔒" or "🔓" end)
+minBtn.Activated:Connect(toggleMain)
+
+-- Konfirmasi close
+local overlay = new("TextButton", {Text = "", AutoButtonColor = false, Size = UDim2.fromScale(1,1),
+	BackgroundColor3 = Color3.new(0,0,0), BackgroundTransparency = 0.35, Visible = false, ZIndex = 20}, main)
+corner(overlay, 14)
+local dialog = frame(overlay, {Size = UDim2.fromOffset(220,100), Position = UDim2.new(0.5,-110,0.5,-50), ZIndex = 21})
+corner(dialog); stroke(dialog, WHITE)
+label(dialog, "Tutup AlzHub?", UDim2.new(1,0,0,48), UDim2.new(), {TextXAlignment = Enum.TextXAlignment.Center, ZIndex = 22})
+local yes = button(dialog, "Tutup", UDim2.fromOffset(90,30), UDim2.fromOffset(14,56))
+local no = button(dialog, "Batal", UDim2.fromOffset(90,30), UDim2.fromOffset(116,56))
+for _, b in ipairs({yes, no}) do b.ZIndex = 22; stroke(b, WHITE) end
+closeBtn.Activated:Connect(function() overlay.Visible = true end)
+no.Activated:Connect(function() overlay.Visible = false end)
+yes.Activated:Connect(function() gui:Destroy() end)
+
+show("Info")
+
+-- Loop ESP + bersih-bersih
+local acc = 0
+local espConn = RunService.Heartbeat:Connect(function(dt)
+	acc += dt
+	if acc >= ESP.Interval then
+		acc = 0
+		refresh()
+	end
+end)
+local rmConn = Players.PlayerRemoving:Connect(destroyEntry)
+
+local cleaned = false
+local function cleanup()
+	if cleaned then return end
+	cleaned = true
+	espConn:Disconnect()
+	rmConn:Disconnect()
+	clearAll()
+	clearMap()
+	espFolder:Destroy()
+	_G.AlzHubUnload = nil
+end
+gui.Destroying:Connect(cleanup)
+_G.AlzHubUnload = function() cleanup(); gui:Destroy() end
+
+task.spawn(function()
+	local since = 0
+	while not cleaned do
+		task.wait(0.5)
+		since += 0.5
+		if mapDirty or since >= 5 then
+			mapDirty, since = false, 0
+			pruneMap()
+			pcall(scanMap)
+		end
+	end
+end)
+
+local started = os.clock()
+task.spawn(function()
+	while gui.Parent do
+		countL.Text = "Pemain: " .. #Players:GetPlayers()
+		local ok, ping = pcall(function() return Stats.Network.ServerStatsItem["Data Ping"]:GetValue() end)
+		pingL.Text = "Ping: " .. (ok and math.floor(ping) .. " ms" or "-")
+		local t = math.floor(os.clock() - started)
+		timeL.Text = string.format("Durasi: %02d:%02d", t // 60, t % 60)
+		task.wait(1)
+	end
+end)
