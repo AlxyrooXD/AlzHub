@@ -15,7 +15,7 @@ local LocalPlayer = Players.LocalPlayer
 local LOGO = "rbxassetid://105905158432242"
 local BG = "rbxassetid://134810586239514"
 local BANNER = "rbxassetid://134810586239514" -- gambar bagian tengah (banner Community)
-local SIDEBAR_LOGO = "rbxassetid://91854897550847" -- logo kotak di sidebar (samping tulisan AlzHub)
+local SIDEBAR_LOGO = LOGO -- logo kotak sidebar. ID 91854897550847 tidak termuat di game; ganti di sini kalau sudah dapat ID Image yang benar
 local BANNER_SCALE = Enum.ScaleType.Crop -- Crop = penuh tanpa gepeng (tepi bisa terpotong); Stretch = penuh, gambar bisa melar
 local DISCORD_LINK = "" -- isi link Discord kamu
 local CHANNEL_LINK = "https://whatsapp.com/channel/0029VbF86uUF6smtPulGQ60G" -- saluran WhatsApp Alz
@@ -161,10 +161,20 @@ local logoBox = create("Frame", {
 	Position = UDim2.fromOffset(12, 12), Size = UDim2.fromOffset(38, 38),
 	BackgroundColor3 = Color3.fromRGB(0, 0, 0), BorderSizePixel = 0, ZIndex = 3, Parent = sidebar,
 }, { corner(8), stroke(C.text, 1.5) })
-create("ImageLabel", {
+local sidebarLogoImg = create("ImageLabel", {
 	Size = UDim2.new(1, -6, 1, -6), Position = UDim2.fromOffset(3, 3),
 	BackgroundTransparency = 1, Image = SIDEBAR_LOGO, ScaleType = Enum.ScaleType.Fit, ZIndex = 4, Parent = logoBox,
 })
+task.spawn(function()
+	local waited = 0
+	while alive and not sidebarLogoImg.IsLoaded and waited < 4 do
+		task.wait(0.25)
+		waited = waited + 0.25
+	end
+	if alive and not sidebarLogoImg.IsLoaded then
+		sidebarLogoImg.Image = LOGO
+	end
+end)
 label({ Position = UDim2.fromOffset(58, 12), Size = UDim2.fromOffset(88, 38), Text = "AlzHub", Font = Enum.Font.GothamBold, TextSize = 17, ZIndex = 3, Parent = sidebar })
 
 local searchBox = create("Frame", {
