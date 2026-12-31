@@ -14,6 +14,8 @@ local LocalPlayer = Players.LocalPlayer
 -- ============ KONFIGURASI ============
 local LOGO = "rbxassetid://105905158432242"
 local BG = "rbxassetid://134810586239514"
+local BANNER = "rbxassetid://134810586239514" -- gambar bagian tengah (banner Community)
+local SIDEBAR_LOGO = "rbxassetid://91854897550847" -- logo kotak di sidebar (samping tulisan AlzHub)
 local DISCORD_LINK = "" -- isi link Discord kamu
 local CHANNEL_LINK = "" -- isi link YouTube kamu
 local VERSION = "1.0.0"
@@ -160,7 +162,7 @@ local logoBox = create("Frame", {
 }, { corner(8), stroke(C.text, 1.5) })
 create("ImageLabel", {
 	Size = UDim2.new(1, -6, 1, -6), Position = UDim2.fromOffset(3, 3),
-	BackgroundTransparency = 1, Image = LOGO, ScaleType = Enum.ScaleType.Fit, ZIndex = 4, Parent = logoBox,
+	BackgroundTransparency = 1, Image = SIDEBAR_LOGO, ScaleType = Enum.ScaleType.Fit, ZIndex = 4, Parent = logoBox,
 })
 label({ Position = UDim2.fromOffset(58, 12), Size = UDim2.fromOffset(88, 38), Text = "AlzHub", Font = Enum.Font.GothamBold, TextSize = 17, ZIndex = 3, Parent = sidebar })
 
@@ -290,8 +292,8 @@ local banner = create("Frame", {
 	BackgroundColor3 = Color3.fromRGB(0, 0, 0), BorderSizePixel = 0, ZIndex = 5, Parent = community,
 }, { corner(8), stroke(C.line) })
 create("ImageLabel", {
-	AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 4), Size = UDim2.new(1, -20, 0, 70),
-	BackgroundTransparency = 1, Image = LOGO, ScaleType = Enum.ScaleType.Fit, ZIndex = 6, Parent = banner,
+	AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 3), Size = UDim2.new(1, -8, 0, 72),
+	BackgroundTransparency = 1, Image = BANNER, ScaleType = Enum.ScaleType.Fit, ZIndex = 6, Parent = banner,
 })
 label({ Position = UDim2.fromOffset(0, 76), Size = UDim2.new(1, 0, 0, 16), Text = "VERSION : " .. VERSION, Font = Enum.Font.GothamBold, TextSize = 11, TextXAlignment = Enum.TextXAlignment.Center, ZIndex = 6, Parent = banner })
 label({
@@ -504,11 +506,11 @@ track(searchInput:GetPropertyChangedSignal("Text"):Connect(applySearch))
 
 -- ============ FLOATING LOGO BUTTON ============
 local floatBtn = create("ImageButton", {
-	AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 10, 0.5, 0), Size = UDim2.fromOffset(56, 56),
+	AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 10, 0.5, 0), Size = UDim2.fromOffset(46, 46),
 	BackgroundColor3 = Color3.fromRGB(0, 0, 0), BorderSizePixel = 0, AutoButtonColor = false,
 	Image = "", ZIndex = 20, Parent = gui,
 }, { create("UICorner", { CornerRadius = UDim.new(1, 0) }), stroke(C.text, 2) })
-create("ImageLabel", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.new(1, -14, 1, -14), BackgroundTransparency = 1, Image = LOGO, ScaleType = Enum.ScaleType.Fit, ZIndex = 21, Parent = floatBtn })
+create("ImageLabel", { Position = UDim2.fromScale(0, 0), Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Image = LOGO, ScaleType = Enum.ScaleType.Crop, ZIndex = 21, Parent = floatBtn }, { create("UICorner", { CornerRadius = UDim.new(1, 0) }) })
 
 -- ============ OPEN / CLOSE ============
 local visible = true
