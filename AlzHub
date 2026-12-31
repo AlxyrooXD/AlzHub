@@ -16,6 +16,7 @@ local LOGO = "rbxassetid://105905158432242"
 local BG = "rbxassetid://134810586239514"
 local BANNER = "rbxassetid://134810586239514" -- gambar bagian tengah (banner Community)
 local SIDEBAR_LOGO = "rbxassetid://91854897550847" -- logo kotak di sidebar (samping tulisan AlzHub)
+local BANNER_SCALE = Enum.ScaleType.Crop -- Crop = penuh tanpa gepeng (tepi bisa terpotong); Stretch = penuh, gambar bisa melar
 local DISCORD_LINK = "" -- isi link Discord kamu
 local CHANNEL_LINK = "https://whatsapp.com/channel/0029VbF86uUF6smtPulGQ60G" -- saluran WhatsApp Alz
 local VERSION = "1.0.0"
@@ -289,17 +290,21 @@ pages["Info"] = infoPage
 local community = card(infoPage, PAGE_X, PAGE_Y, 300, 205, "Community", "👥")
 local banner = create("Frame", {
 	Position = UDim2.fromOffset(6, 34), Size = UDim2.new(1, -12, 0, 112),
-	BackgroundColor3 = Color3.fromRGB(0, 0, 0), BorderSizePixel = 0, ZIndex = 5, Parent = community,
+	BackgroundColor3 = Color3.fromRGB(0, 0, 0), BorderSizePixel = 0, ClipsDescendants = true, ZIndex = 5, Parent = community,
 }, { corner(8), stroke(C.line) })
 create("ImageLabel", {
-	AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 3), Size = UDim2.new(1, -8, 0, 72),
-	BackgroundTransparency = 1, Image = BANNER, ScaleType = Enum.ScaleType.Fit, ZIndex = 6, Parent = banner,
+	Position = UDim2.fromScale(0, 0), Size = UDim2.fromScale(1, 1),
+	BackgroundTransparency = 1, Image = BANNER, ScaleType = BANNER_SCALE, ZIndex = 6, Parent = banner,
+}, { corner(8) })
+create("Frame", {
+	AnchorPoint = Vector2.new(0, 1), Position = UDim2.fromScale(0, 1), Size = UDim2.new(1, 0, 0, 36),
+	BackgroundColor3 = Color3.fromRGB(0, 0, 0), BackgroundTransparency = 0.4, BorderSizePixel = 0, ZIndex = 7, Parent = banner,
 })
-label({ Position = UDim2.fromOffset(0, 76), Size = UDim2.new(1, 0, 0, 16), Text = "VERSION : " .. VERSION, Font = Enum.Font.GothamBold, TextSize = 11, TextXAlignment = Enum.TextXAlignment.Center, ZIndex = 6, Parent = banner })
+label({ Position = UDim2.fromOffset(0, 76), Size = UDim2.new(1, 0, 0, 16), Text = "VERSION : " .. VERSION, Font = Enum.Font.GothamBold, TextSize = 11, TextXAlignment = Enum.TextXAlignment.Center, ZIndex = 8, Parent = banner })
 label({
 	Position = UDim2.fromOffset(0, 92), Size = UDim2.new(1, 0, 0, 16),
 	Text = 'STATUS : <font color="rgb(40,220,80)">' .. STATUS .. "</font>",
-	RichText = true, Font = Enum.Font.GothamBold, TextSize = 11, TextXAlignment = Enum.TextXAlignment.Center, ZIndex = 6, Parent = banner,
+	RichText = true, Font = Enum.Font.GothamBold, TextSize = 11, TextXAlignment = Enum.TextXAlignment.Center, ZIndex = 8, Parent = banner,
 })
 
 local toastLabel = label({
@@ -506,7 +511,7 @@ track(searchInput:GetPropertyChangedSignal("Text"):Connect(applySearch))
 
 -- ============ FLOATING LOGO BUTTON ============
 local floatBtn = create("ImageButton", {
-	AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 10, 0.5, 0), Size = UDim2.fromOffset(46, 46),
+	AnchorPoint = Vector2.new(0, 0), Position = UDim2.new(0, 10, 0.5, -19), Size = UDim2.fromOffset(38, 38),
 	BackgroundColor3 = Color3.fromRGB(0, 0, 0), BorderSizePixel = 0, AutoButtonColor = false,
 	Image = "", ZIndex = 20, Parent = gui,
 }, { create("UICorner", { CornerRadius = UDim.new(1, 0) }), stroke(C.text, 2) })
@@ -533,7 +538,11 @@ local function setVisible(v)
 		end
 	end
 end
-track(floatBtn.MouseButton1Click:Connect(function() setVisible(not visible) end))
+local floatMoved = false
+track(floatBtn.MouseButton1Click:Connect(function()
+	if floatMoved then return end
+	setVisible(not visible)
+end))
 track(minBtn.MouseButton1Click:Connect(function() setVisible(false) end))
 
 local function destroyAll()
@@ -570,6 +579,39 @@ do
 		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
 			dragging = false
 		end
+	end))
+end
+
+-- drag tombol logo bulat (ikut terkunci saat gembok aktif)
+do
+	local dragging, startMouse, startPos = false, nil, nil
+	local function isPointer(input)
+		return input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch
+	end
+	track(floatBtn.InputBegan:Connect(function(input)
+		if not isPointer(input) then return end
+		floatMoved = false
+		if locked then return end
+		dragging = true
+		startMouse = input.Position
+		startPos = floatBtn.AbsolutePosition - gui.AbsolutePosition
+	end))
+	track(UserInputService.InputChanged:Connect(function(input)
+		if not dragging then return end
+		if input.UserInputType ~= Enum.UserInputType.MouseMovement and input.UserInputType ~= Enum.UserInputType.Touch then return end
+		if locked then dragging = false return end
+		local d = input.Position - startMouse
+		if d.Magnitude > 6 then floatMoved = true end
+		if floatMoved then
+			local vp = gui.AbsoluteSize
+			local sz = floatBtn.AbsoluteSize
+			local x = math.clamp(startPos.X + d.X, 0, math.max(0, vp.X - sz.X))
+			local y = math.clamp(startPos.Y + d.Y, 0, math.max(0, vp.Y - sz.Y))
+			floatBtn.Position = UDim2.fromOffset(x, y)
+		end
+	end))
+	track(UserInputService.InputEnded:Connect(function(input)
+		if isPointer(input) then dragging = false end
 	end))
 end
 
