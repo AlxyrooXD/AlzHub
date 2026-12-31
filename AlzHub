@@ -1,5 +1,5 @@
 --[[
-    AlzHub UI  |  VERSION 1.0.0  |  STATUS: UI SAJA
+    AlzHub UI  |  VERSION 1.0.0  |  STATUS: ACTIVE
     Hanya UI, tidak ada fitur gameplay.
 ]]
 
@@ -17,9 +17,9 @@ local BG = "rbxassetid://134810586239514"
 local BANNER = "rbxassetid://134810586239514" -- gambar bagian tengah (banner Community)
 local SIDEBAR_LOGO = "rbxassetid://91854897550847" -- logo kotak di sidebar (samping tulisan AlzHub)
 local DISCORD_LINK = "" -- isi link Discord kamu
-local CHANNEL_LINK = "" -- isi link YouTube kamu
+local CHANNEL_LINK = "https://whatsapp.com/channel/0029VbF86uUF6smtPulGQ60G" -- saluran WhatsApp Alz
 local VERSION = "1.0.0"
-local STATUS = "UI SAJA"
+local STATUS = "ACTIVE"
 
 local BASE_W, BASE_H = 680, 400
 
